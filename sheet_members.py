@@ -71,9 +71,10 @@ def members_from_sheet(sheet_id, names, recipes_list, buildings, needs, display_
     for rec in recipes_list:
         recipes.setdefault(rec["BuildingTicker"], []).append(rec)
     want = {n.lower(): n for n in names}
-    res = {n: {"sites": {}, "bases": 0, "unmatched": []} for n in names}
+    res = {n: {"sites": {}, "pids": {}, "bases": 0, "unmatched": []} for n in names}
 
-    def bucket(name, base):
+    def bucket(name, base, pid):
+        res[name]["pids"].setdefault(base, pid)   # the planet's natural id - for the exchange split
         return res[name]["sites"].setdefault(base, {})
 
     def add(b, t, f, v):
@@ -108,7 +109,7 @@ def members_from_sheet(sheet_id, names, recipes_list, buildings, needs, display_
             if c in buildings and i < len(r) and num(r[i]) > 0 and c not in ("RES", "MANU", "AGRI"):
                 for field, tier in TIERS:
                     req[tier] += num(r[i]) * (buildings[c].get(field) or 0)
-        b = bucket(name, base)
+        b = bucket(name, base, pid)
         for tier, n in req.items():
             if n <= 1:
                 continue
@@ -117,7 +118,7 @@ def members_from_sheet(sheet_id, names, recipes_list, buildings, needs, display_
 
     # production: the sheet's outputs; inputs = cycles x recipe inputs
     for (name, pid), mats in outs.items():
-        b = bucket(name, names_by_pid.get((name, pid), display_name(pid)))
+        b = bucket(name, names_by_pid.get((name, pid), display_name(pid)), pid)
         for t, v in mats.items():
             if v:
                 add(b, t, "out", v)
@@ -133,7 +134,7 @@ def members_from_sheet(sheet_id, names, recipes_list, buildings, needs, display_
         if not rec:
             res[name]["unmatched"].append(key)
             continue
-        b = bucket(name, names_by_pid.get((name, pid), display_name(pid)))
+        b = bucket(name, names_by_pid.get((name, pid), display_name(pid)), pid)
         for x in rec["Inputs"]:
             add(b, x["Ticker"], "in", x["Amount"] * cycles)
     return res

@@ -53,7 +53,9 @@ h2 { font-size: 24px }
 body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg) }
 .tabs { display: flex; flex-wrap: wrap; gap: 4px }
 .tabs button { font: 600 15px var(--f-display); letter-spacing: .03em; border: 1px solid var(--line); background: var(--panel); color: var(--fg); padding: 5px 12px; border-radius: 6px; cursor: pointer }
-.tabs button[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent) }
+.tabs button[aria-selected="true"], .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent) }
+.seg { gap: 0 } .seg button { border-radius: 0; margin-left: -1px; padding: 3px 10px; font-size: 14px }
+.seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0 } .seg button:last-child { border-radius: 0 6px 6px 0 }
 .ctl { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 13px }
 select, input[type="search"], input[type="number"] { font: 13px var(--f-body); color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px }
 input[type="number"] { width: 70px }
@@ -120,6 +122,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
   <div class="bar">
     <div class="tabs" role="tablist" id="tabs"></div>
     <div class="ctl">
+      <span class="tabs seg" id="cxbox" role="group" aria-label="Exchange" title="Only the bases near this exchange: HUB - fewer jumps from Hubur than from Moria, MOR - all the others"><button type="button" data-cx="">All</button><button type="button" data-cx="MOR">MOR</button><button type="button" data-cx="HUB">HUB</button></span>
       <label for="cat">Category</label>
       <select id="cat"><option value="">all</option></select>
       <label><input type="checkbox" id="lux"> without luxury needs</label>
@@ -131,6 +134,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
 
   <div class="foot">
     <div><b>How it is calculated.</b> Output and input of the production lines as Refined PrUn's XIT BURN does it: the queued orders of every line (only the recurring ones when the member has any), each as amount × capacity ÷ their total time in days. Workforce: the needs FIO reports for the base; for a member who does not share workforce with the group it is calculated from the workers the buildings require.</div>
+    <div><b>All / MOR / HUB.</b> Only the bases near that exchange are counted: a base is HUB when its system is fewer jumps from Hubur (TD-203) than from Moria (OT-580), every other base is MOR. A member with no base there is left out.</div>
     <div><b>Net</b> = output − input − workforce. Positive is a surplus, negative a deficit. The threshold hides materials where no member reaches that value.</div>
   </div>
 </div>
@@ -154,7 +158,28 @@ svg .tk { fill: var(--fg); font-weight: 500 }
   }
   function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
 
-  let D = null, members = [], state = { tab: (['matrix', 'member', 'match'].includes(store('snf-tab')) ? store('snf-tab') : 'matrix'), member: null, site: '' };
+  let D = null, members = [], state = { tab: (['matrix', 'member', 'match'].includes(store('snf-tab')) ? store('snf-tab') : 'matrix'), member: null, site: '',
+    cx: (['MOR', 'HUB'].includes(store('snf-cx')) ? store('snf-cx') : '') };
+
+  // ---------- the exchange: All, or only the bases of MOR / HUB (D.region: member -> base -> "HUB" | "MOR") ----------
+  let TOT = {};   // the totals of the members over the bases of the chosen exchange, cleared on every change
+  const regionOf = (name, s) => ((D.region || {})[name] || {})[s] || 'MOR';
+  const inCx = (name, s) => !state.cx || regionOf(name, s) === state.cx;
+  function total(name) {
+    if (!state.cx) return D.total[name] || {};
+    if (TOT[name]) return TOT[name];
+    const acc = {};
+    Object.entries(D.sites[name] || {}).forEach(([s, b]) => {
+      if (!inCx(name, s)) return;
+      Object.entries(b).forEach(([t, v]) => { const a = acc[t] || (acc[t] = [0, 0, 0]); a[0] += v[0]; a[1] += v[1]; a[2] += v[2]; });
+    });
+    return (TOT[name] = acc);
+  }
+  // the members with data at the chosen exchange
+  const shown = () => members.filter(m => Object.keys(total(m.name)).length);
+  document.querySelectorAll('#cxbox button').forEach(b => b.addEventListener('click', () => {
+    state.cx = b.dataset.cx; store('snf-cx', state.cx); TOT = {}; render();
+  }));
 
   // ---------- the lock: data.enc is gzip + AES-256-GCM, key = PBKDF2-SHA256(password, salt, iter) ----------
   const KEY_ITEM = 'snf-key';
@@ -174,7 +199,10 @@ svg .tk { fill: var(--fg); font-weight: 500 }
   function showLock(msg) { $('#app').hidden = true; $('#lock').hidden = false; $('#err').textContent = msg || ''; $('#pw').focus(); }
   let KEY = null;
   function showApp(d, key) {
-    D = d; KEY = key || KEY;
+    D = d; KEY = key || KEY; TOT = {};
+    // data built before the exchange split have no D.region - the choice is hidden and All is shown
+    $('#cxbox').hidden = !D.region;
+    if (!D.region) state.cx = '';
     $('#lock').hidden = true; $('#app').hidden = false;
     if (members.length) { $('#members').innerHTML = ''; $('#tabs').innerHTML = ''; const c = $('#cat'); while (c.options.length > 1) c.remove(1); }
     init();
@@ -298,7 +326,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
 
   // the net of a member for one material, with the controls applied
   function row(name, t, src) {
-    const v = (src || D.total[name] || {})[t];
+    const v = (src || total(name))[t];
     if (!v) return null;
     const lux = D.materials[t] && D.materials[t][1];
     const wf = $('#lux').checked && lux ? 0 : v[2];
@@ -307,9 +335,9 @@ svg .tk { fill: var(--fg); font-weight: 500 }
   function tickers() {
     const cat = $('#cat').value, thr = +$('#thr').value || 0;
     return Object.keys(D.materials).filter(t => (!cat || D.materials[t][0] === cat) &&
-      members.some(m => { const r = row(m.name, t); return r && Math.abs(r.net) >= thr && Math.abs(r.net) > 1e-9; }));
+      shown().some(m => { const r = row(m.name, t); return r && Math.abs(r.net) >= thr && Math.abs(r.net) > 1e-9; }));
   }
-  const groupNet = t => members.reduce((a, m) => a + ((row(m.name, t) || {}).net || 0), 0);
+  const groupNet = t => shown().reduce((a, m) => a + ((row(m.name, t) || {}).net || 0), 0);
 
   function head(title, what, pros, cons) {
     return '<h2>' + title + '</h2><p class="sub">' + what + '</p>';
@@ -318,6 +346,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
   function render() {
     if (!D) return;
     VARIANTS.forEach(v => $('#tab-' + v.id).setAttribute('aria-selected', String(v.id === state.tab)));
+    document.querySelectorAll('#cxbox button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cx === state.cx)));
     const view = $('#view');
     view.innerHTML = '';
     ({ matrix, member, match }[state.tab] || matrix)(view);
@@ -335,6 +364,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
       'The whole group at a glance: a row per material, a column per member; green is a surplus, red a deficit, per day. Hover a cell for output, input and workforce.') +
       '<div class="ctl"><label for="msort">Order</label><select id="msort"><option value="g">by group net (deficits first)</option><option value="c">by category</option><option value="t">by ticker</option></select></div>';
     const ms = $('#msort'); ms.value = store('snf-msort') || 'g'; ms.onchange = () => { store('snf-msort', ms.value); render(); };
+    const members = shown();
     let ts = tickers();
     const g = Object.fromEntries(ts.map(t => [t, groupNet(t)]));
     ts.sort(ms.value === 'g' ? (a, b) => g[a] - g[b] : ms.value === 'c' ? (a, b) => D.materials[a][0].localeCompare(D.materials[b][0]) || a.localeCompare(b) : (a, b) => a.localeCompare(b));
@@ -353,15 +383,18 @@ svg .tk { fill: var(--fg); font-weight: 500 }
 
   // ---------- Member ----------
   function member(view) {
+    const members = shown();
+    if (!members.length) { view.innerHTML = head('Surplus and deficit of one member', 'No member has a base at ' + esc(state.cx) + '.'); return; }
     const m = members.find(x => x.name === state.member) || members[0];
-    const sites = Object.keys(D.sites[m.name] || {}).sort();
+    const sites = Object.keys(D.sites[m.name] || {}).filter(s => inCx(m.name, s)).sort();
+    if (state.site && !sites.includes(state.site)) state.site = '';
     view.innerHTML = head('Surplus and deficit of one member',
       'Left: what the member runs short of. Right: what is in excess. Each with output, input and workforce. Pick a base to see that base alone.') +
       '<div class="ctl"><label for="mm">Member</label><select id="mm">' + members.map(x => '<option' + (x === m ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select>' +
       '<label for="ms">Base</label><select id="ms"><option value="">all bases</option>' + sites.map(s => '<option' + (s === state.site ? ' selected' : '') + '>' + esc(s) + '</option>').join('') + '</select></div>';
     $('#mm').onchange = e => { state.member = e.target.value; state.site = ''; render(); };
     $('#ms').onchange = e => { state.site = e.target.value; render(); };
-    const src = state.site ? D.sites[m.name][state.site] : D.total[m.name];
+    const src = state.site ? D.sites[m.name][state.site] : total(m.name);
     const cat = $('#cat').value, thr = +$('#thr').value || 0;
     const rs = Object.keys(src).filter(t => !cat || D.materials[t][0] === cat).map(t => Object.assign({ t }, row(m.name, t, src))).filter(r => Math.abs(r.net) >= Math.max(thr, 1e-9));
     const neg = rs.filter(r => r.net < 0).sort((a, b) => a.net - b.net).slice(0, 25);
@@ -371,13 +404,14 @@ svg .tk { fill: var(--fg); font-weight: 500 }
       '<div class="hb"><span class="mono">' + r.t + '</span><span class="track"><span class="fill" style="width:' + (100 * Math.abs(r.net) / max).toFixed(1) + '%;background:' + col + '"></span></span><span class="v num">' + fmt(r.net, true) + '</span>' +
       '<span class="det">output ' + fmt(r.out) + ' · input ' + fmt(r.in) + ' · workforce ' + fmt(r.wf) + '</span></div>').join('') + '</div>' : '<div class="empty">none</div>';
     view.insertAdjacentHTML('beforeend', '<div class="grid2"><div><h2 class="neg">Deficit</h2>' + list(neg, 'var(--minus)') + '</div><div><h2 class="pos">Surplus</h2>' + list(pos, 'var(--plus)') + '</div></div>' +
-      '<div class="tag">' + esc(m.name) + (state.site ? ' · ' + esc(state.site) : ' · ' + sites.length + ' bases') + ' · the 25 largest on each side</div>');
+      '<div class="tag">' + esc(m.name) + (state.site ? ' · ' + esc(state.site) : ' · ' + sites.length + ' bases' + (state.cx ? ' at ' + state.cx : '')) + ' · the 25 largest on each side</div>');
   }
 
   // ---------- Who can supply ----------
   function match(view) {
     view.innerHTML = head('Who can supply whom',
       'For every material someone runs short of: who has it in excess and how much of the deficit the group covers itself. The rest has to be bought outside the group.');
+    const members = shown();
     const ts = tickers().map(t => {
       const p = members.map(m => ({ m, v: (row(m.name, t) || {}).net || 0 }));
       const need = p.filter(x => x.v < 0), have = p.filter(x => x.v > 0);

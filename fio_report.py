@@ -110,6 +110,43 @@ def workforce_calc(sites, buildings, needs):
     return res
 
 
+MOR_SYSTEM, HUB_SYSTEM = "OT-580", "TD-203"   # Moria Station and Hubur Station
+
+
+def exchange_region(systems):
+    """planet natural id (OT-580b) -> "HUB" or "MOR". HUB when the planet's system is fewer jumps from Hubur
+    (TD-203) than from Moria (OT-580); every other planet - equal jumps, one the jump map does not reach or
+    does not know - is MOR (Stokich, 28.11.2026). region.unread counts the ids that could not be read."""
+    by_id = {s["SystemId"]: s for s in systems}
+    by_nat = {s["NaturalId"]: s["SystemId"] for s in systems}
+    for nat in (MOR_SYSTEM, HUB_SYSTEM):
+        if nat not in by_nat:
+            sys.exit(f"FIO systemstars has no {nat} - the exchange split cannot be made")
+
+    def walk(start):
+        dist, q, i = {start: 0}, [start], 0
+        while i < len(q):
+            c = q[i]; i += 1
+            for con in by_id[c].get("Connections") or []:
+                n = con.get("ConnectingId")
+                if n in by_id and n not in dist:
+                    dist[n] = dist[c] + 1
+                    q.append(n)
+        return dist
+    mor, hub = walk(by_nat[MOR_SYSTEM]), walk(by_nat[HUB_SYSTEM])
+
+    def region(planet_id):
+        m = re.match(r"^([A-Z]{2}-\d{3})[a-z]$", (planet_id or "").strip())
+        sid = by_nat.get(m.group(1)) if m else None
+        if sid is None:
+            region.unread += 1
+        if sid in hub and (sid not in mor or hub[sid] < mor[sid]):
+            return "HUB"
+        return "MOR"
+    region.unread = 0
+    return region
+
+
 def main():
     out_path = sys.argv[1]
     key = os.environ["FIO_KEY"]
@@ -129,6 +166,7 @@ def main():
     _, mats = need("/material/allmaterials")
     _, systems = need("/systemstars")
     system_name = {s["NaturalId"]: s.get("Name") for s in (systems or [])}
+    region_of = exchange_region(systems or [])
     buildings = {b["Ticker"]: b for b in (bl or [])}
 
     def display_name(name):
@@ -158,7 +196,7 @@ def main():
                     if not n.get("Essential"):
                         luxury.add(n["MaterialTicker"])
 
-    data = {}
+    data, regions = {}, {}
     for name, r in raw.items():
         sites = r.get("sites") or []
         # FIO keeps the production lines and the workforce of bases the member no longer has (records
@@ -173,12 +211,15 @@ def main():
             r["dropped"] = sorted(x for x in dropped if x)
         # FIO's /sites can miss bases the production lines and the workforce still have - their names
         # come with those records too
-        site_name = {}
+        site_name, site_pid = {}, {}
         for rec in (r.get("production") or []) + (r.get("workforce") or []):
             site_name.setdefault(rec["SiteId"], rec.get("PlanetName") or rec.get("PlanetNaturalId"))
+            site_pid.setdefault(rec["SiteId"], rec.get("PlanetNaturalId"))
         for s in sites:
             site_name[s["SiteId"]] = s.get("PlanetName") or s.get("PlanetIdentifier")
+            site_pid[s["SiteId"]] = s.get("PlanetIdentifier") or site_pid.get(s["SiteId"])
         site_name = {k: display_name(v) for k, v in site_name.items()}
+        regions[name] = {site_name[k]: region_of(site_pid.get(k)) for k in site_name}
         prod = production_burn(r.get("production") or [], sites) if r.get("production") is not None else {}
         if r.get("workforce") is not None:
             wf, wf_src = workforce_real(r["workforce"]), "fio"
@@ -229,6 +270,7 @@ def main():
                             add(total, t, f, x)
             members = [m for m in members if m["name"].lower() != name.lower()]
             data.pop(name.upper(), None)
+            regions[name.upper()] = {b: region_of(pid) for b, pid in d["pids"].items()}
             members.append({"name": name.upper(), "production": "corp sheet", "workforce": "calculated",
                             "bases": d["bases"], "old_bases_dropped": [], "updated": None,
                             "unmatched": d["unmatched"]})
@@ -251,11 +293,17 @@ def main():
         "materials": {t: [materials.get(t, {}).get("cat") or "", 1 if t in luxury else 0] for t in used},
         "total": {n: pack(d["total"]) for n, d in data.items()},
         "sites": {n: {s: pack(b) for s, b in d["sites"].items()} for n, d in data.items()},
+        # the exchange of every base: "HUB" or "MOR" (see exchange_region); a base missing here is MOR
+        "region": {n: {s: regions.get(n, {}).get(s, "MOR") for s in d["sites"]} for n, d in data.items()},
     }
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
     # the log of a public repo is public - counts only, no data
-    print(f"report: {len(members)} members, {len(used)} materials")
+    hub = sum(v == "HUB" for m in out["region"].values() for v in m.values())
+    # a base counted MOR only because its planet is not known (an id that cannot be read, a name with no id) -
+    # not 0 means the split has broken (the sheet's last column, FIO's PlanetIdentifier)
+    lost = region_of.unread + sum(s not in regions.get(n, {}) for n, d in data.items() for s in d["sites"])
+    print(f"report: {len(members)} members, {len(used)} materials, {hub} bases at HUB, {lost} bases without a planet id")
 
 
 if __name__ == "__main__":
