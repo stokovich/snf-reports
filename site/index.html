@@ -203,8 +203,9 @@ svg .tk { fill: var(--fg); font-weight: 500 }
   // the token in D.external (inside the encrypted report). An entry: member, ticker, cx (MOR | HUB),
   // side (deficit | surplus), qty per day, source, by, at - one per member, ticker, cx and side ----------
   let EXT = { state: 'off', entries: [], bad: 0 };
+  const XDRAFT = {};   // member|ticker|cx|side -> {q, s}: typed in the External tab, not saved yet
   const CXS = ['MOR', 'HUB'];
-  const day = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString('en-GB'); };
+  const day = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }); };
   const sameKey = (a, b) => a.member === b.member && a.ticker === b.ticker && a.cx === b.cx && a.side === b.side;
   const extApi = () => 'https://api.github.com/repos/' + D.external.repo + '/contents/' + D.external.path;
   const extHeaders = () => ({ Authorization: 'Bearer ' + D.external.token, Accept: 'application/vnd.github+json' });
@@ -222,7 +223,10 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     const doc = JSON.parse(b64utf8(j.content || ''));
     if (!doc || doc.v !== 1 || !Array.isArray(doc.entries)) throw new Error('the file of the external changes has an unknown shape');
     const entries = doc.entries.filter(validEntry);
-    return { entries, sha: j.sha, bad: doc.entries.length - entries.length };
+    // the entries this page cannot read (a newer version of the page, a hand edit) are kept as they are and
+    // written back untouched on every save - never dropped
+    const unread = doc.entries.filter(e => !validEntry(e));
+    return { entries, unread, sha: j.sha, bad: unread.length };
   }
   function extStatus() {
     const p = $('#ext-status');
@@ -248,7 +252,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
       const cur = await extFetch();
       const entries = change(cur.entries);
       const r = await fetch(extApi(), { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, extHeaders()),
-        body: JSON.stringify({ message, content: utf8b64(JSON.stringify({ v: 1, entries }, null, 1) + '\n'), sha: cur.sha }) });
+        body: JSON.stringify({ message, content: utf8b64(JSON.stringify({ v: 1, entries: entries.concat(cur.unread) }, null, 1) + '\n'), sha: cur.sha }) });
       if (r.ok) { EXT = { state: 'ok', entries, sha: (await r.json()).content.sha, bad: cur.bad }; extStatus(); return; }
       if (r.status !== 409 && r.status !== 422) throw new Error('GitHub answered ' + r.status);
     }
@@ -298,8 +302,10 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     if (!D.region) state.cx = '';
     $('#lock').hidden = true; $('#app').hidden = false;
     if (members.length) { $('#members').innerHTML = ''; $('#tabs').innerHTML = ''; const c = $('#cat'); while (c.options.length > 1) c.remove(1); }
-    init();
+    // loadExt first: it marks the external changes as loading before init() draws the page, so the External tab
+    // never shows "not set up" for the moment the file is on its way
     loadExt();
+    init();
   }
 
   // ---------- "Update now": starts the build on GitHub (when the report carries a dispatch token) and waits
@@ -507,8 +513,9 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     const src = state.site ? D.sites[m.name][state.site] : total(m.name);
     const cat = $('#cat').value, thr = +$('#thr').value || 0;
     const rs = Object.keys(src).filter(t => !cat || D.materials[t][0] === cat).map(t => Object.assign({ t }, row(m.name, t, state.site ? src : undefined))).filter(r => Math.abs(r.net) >= Math.max(thr, 1e-9) || (r.ext.length && Math.abs(r.raw) >= Math.max(thr, 1e-9)));
-    const neg = rs.filter(r => r.net < -1e-9 || (r.ext.length && r.raw < 0)).sort((a, b) => a.net - b.net).slice(0, 25);
-    const pos = rs.filter(r => r.net > 1e-9 || (r.ext.length && r.raw > 0)).sort((a, b) => b.net - a.net).slice(0, 25);
+    // by the sign of what is shown; a change brought to zero - by the number from the game
+    const neg = rs.filter(r => r.net < -1e-9 || (Math.abs(r.net) < 1e-9 && r.ext.length && r.raw < 0)).sort((a, b) => a.net - b.net).slice(0, 25);
+    const pos = rs.filter(r => r.net > 1e-9 || (Math.abs(r.net) < 1e-9 && r.ext.length && r.raw > 0)).sort((a, b) => b.net - a.net).slice(0, 25);
     const max = Math.max(1, ...rs.map(r => Math.abs(r.net)));
     const list = (arr, col) => arr.length ? '<div class="hbars">' + arr.map(r =>
       '<div class="hb"' + (r.ext.length ? ' title="' + esc(m.name + ' · ' + r.t + extTip(r)) + '"' : '') + '><span class="mono">' + r.t + '</span><span class="track"><span class="fill" style="width:' + (100 * Math.abs(r.net) / max).toFixed(1) + '%;background:' + col + '"></span></span><span class="v num">' + (Math.abs(r.net) < 1e-9 ? '0' : fmt(r.net, true)) + (r.ext.length ? ' <span class="ext">◆</span>' : '') + '</span>' +
@@ -523,13 +530,15 @@ svg .tk { fill: var(--fg); font-weight: 500 }
       'For every material someone runs short of: who has it in excess and how much of the deficit the group covers itself. The rest has to be bought outside the group. A deficit a member covers from outside (the External tab) is not counted as short.');
     const members = shown();
     const ts = tickers().map(t => {
-      const p = members.map(m => ({ m, v: (row(m.name, t) || {}).net || 0 }));
+      const p = members.map(m => { const r = row(m.name, t); return { m, v: (r || {}).net || 0, r }; });
       const need = p.filter(x => x.v < 0), have = p.filter(x => x.v > 0);
       const N = -need.reduce((a, x) => a + x.v, 0), H = have.reduce((a, x) => a + x.v, 0);
       const outside = members.flatMap(m => ((row(m.name, t) || {}).ext || []).filter(e => e.side === 'deficit').map(e => ({ m, e })));
       return { t, need, have, N, H, outside };
     }).filter(r => r.N > 0).sort((a, b) => b.N - a.N);
-    const who = arr => arr.sort((a, b) => Math.abs(b.v) - Math.abs(a.v)).map(x => '<span class="chip"><span class="dot" style="background:' + x.m.color + '"></span>' + esc(x.m.name) + ' <span class="num">' + fmt(x.v, true) + '</span></span>').join(' ') || '<span class="tag">nobody</span>';
+    // a number changed from outside (a deficit covered in part, a surplus sold outside) carries the mark and the source
+    const who = arr => arr.sort((a, b) => Math.abs(b.v) - Math.abs(a.v)).map(x => { const ext = x.r && x.r.ext.length;
+      return '<span class="chip"' + (ext ? ' title="' + esc(x.m.name + extTip(x.r)) + '"' : '') + '><span class="dot" style="background:' + x.m.color + '"></span>' + esc(x.m.name) + ' <span class="num">' + fmt(x.v, true) + '</span>' + (ext ? ' <span class="ext">◆</span>' : '') + '</span>'; }).join(' ') || '<span class="tag">nobody</span>';
     let h = '<div class="scroll"><table><thead><tr><th>Material</th><th class="who">short</th><th class="who">in excess</th><th class="who">covered from outside</th><th>covered</th><th>to buy / day</th></tr></thead><tbody>';
     ts.forEach(r => {
       const c = Math.min(1, r.H / r.N);
@@ -571,29 +580,41 @@ svg .tk { fill: var(--fg); font-weight: 500 }
         R.push({ t, cx, side, base, e, shown: applyExt(base, e ? [e] : []).n });
       });
     });
-    const orphans = EXT.entries.filter(e => e.member === m.name && (!state.cx || e.cx === state.cx) && !R.some(r => r.e === e));
+    // an entry with no row: either the game no longer has that deficit / surplus at that exchange (by the numbers of
+    // the game, whatever the category, the luxury tick and the threshold), or only the filters hide it
+    const mine = EXT.entries.filter(e => e.member === m.name && (!state.cx || e.cx === state.cx) && !R.some(r => r.e === e));
+    const live = e => { const v = ct[e.cx][e.ticker]; const n = v ? v[1] - v[0] - v[2] : 0; return e.side === 'deficit' ? n <= -0.005 : n >= 0.005; };
+    const orphans = mine.filter(e => !live(e)), hidden = mine.length - orphans.length;
+    // what is typed in a row and not saved yet survives a save of another row and Update now
+    const dkey = r => m.name + '|' + r.t + '|' + r.cx + '|' + r.side;
+    const draft = r => XDRAFT[dkey(r)] || { q: r.e ? String(r.e.qty) : '', s: r.e ? r.e.source : '' };
     const table = (side, title, qh) => {
       const rs = R.map((r, i) => Object.assign({ i }, r)).filter(r => r.side === side).sort((a, b) => side === 'deficit' ? a.base - b.base : b.base - a.base);
       return '<div style="display:grid;gap:6px;min-width:0"><h2 class="' + (side === 'deficit' ? 'neg' : 'pos') + '">' + title + '</h2>' + (rs.length ?
         '<div class="scroll xform"><table><thead><tr><th>Material</th><th class="cat">exchange</th><th>from the game</th><th>' + qh + '</th><th class="cat">source</th><th>shown</th><th class="cat"></th><th class="cat">entered</th></tr></thead><tbody>' +
         rs.map(r => '<tr><td class="t">' + r.t + '</td><td class="cat">' + r.cx + '</td><td class="num ' + (r.base < 0 ? 'neg' : 'pos') + '">' + fmt(r.base, true) + '</td>' +
-          '<td><input type="number" min="0" step="any" id="xq' + r.i + '" value="' + (r.e ? r.e.qty : '') + '" placeholder="0" aria-label="' + qh + ' ' + r.t + ' ' + r.cx + '"></td>' +
-          '<td class="cat"><input type="text" id="xs' + r.i + '" value="' + esc(r.e ? r.e.source : '') + '" placeholder="' + (side === 'deficit' ? 'who supplies it' : 'who it is sold to') + '" aria-label="Source ' + r.t + ' ' + r.cx + '"></td>' +
+          '<td><input type="number" min="0" step="any" id="xq' + r.i + '" data-k="' + r.i + '" value="' + esc(draft(r).q) + '" placeholder="0" aria-label="' + qh + ' ' + r.t + ' ' + r.cx + '"></td>' +
+          '<td class="cat"><input type="text" id="xs' + r.i + '" data-k="' + r.i + '" value="' + esc(draft(r).s) + '" placeholder="' + (side === 'deficit' ? 'who supplies it' : 'who it is sold to') + '" aria-label="Source ' + r.t + ' ' + r.cx + '"></td>' +
           '<td class="num' + (r.e ? ' ext' : '') + '">' + (Math.abs(r.shown) < 1e-9 ? '0' : fmt(r.shown, true)) + '</td>' +
           '<td class="cat"><button type="button" class="btn mini" data-save="' + r.i + '">Save</button>' + (r.e ? ' <button type="button" class="btn ghost mini" data-del="' + r.i + '">Remove</button>' : '') + '</td>' +
           '<td class="cat">' + (r.e ? esc(r.e.by) + ', ' + day(r.e.at) : '') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="empty">none</div>') + '</div>';
     };
     view.insertAdjacentHTML('beforeend', table('deficit', 'Deficit', 'covered from outside') + table('surplus', 'Surplus', 'sold outside') +
       (orphans.length ? '<div style="display:grid;gap:6px"><h2>No longer in the game</h2><p class="sub">The member no longer has this deficit or surplus at that exchange, so the entry changes nothing. Remove it when it is not needed.</p><div class="scroll"><table><tbody>' +
-        orphans.map((e, k) => '<tr><td class="t">' + e.ticker + '</td><td class="cat">' + e.cx + ' · ' + e.side + '</td><td class="num ext">' + fmt(e.qty) + '</td><td class="cat">' + esc(e.source) + '</td><td class="cat">' + esc(e.by) + ', ' + day(e.at) + '</td><td class="cat"><button type="button" class="btn ghost mini" data-orphan="' + k + '">Remove</button></td></tr>').join('') +
-        '</tbody></table></div></div>' : ''));
+        orphans.map((e, k) => '<tr><td class="t">' + esc(e.ticker) + '</td><td class="cat">' + e.cx + ' · ' + e.side + '</td><td class="num ext">' + fmt(e.qty) + '</td><td class="cat">' + esc(e.source) + '</td><td class="cat">' + esc(e.by) + ', ' + day(e.at) + '</td><td class="cat"><button type="button" class="btn ghost mini" data-orphan="' + k + '">Remove</button></td></tr>').join('') +
+        '</tbody></table></div></div>' : '') +
+      (hidden ? '<div class="tag">' + hidden + ' more entries of ' + esc(m.name) + ' are hidden by the category, the luxury tick or the threshold</div>' : ''));
+    view.querySelectorAll('input[data-k]').forEach(inp => inp.addEventListener('input', () => {
+      const r = R[+inp.dataset.k];
+      XDRAFT[dkey(r)] = { q: $('#xq' + inp.dataset.k).value, s: $('#xs' + inp.dataset.k).value };
+    }));
     const say = (t, bad) => { const o = $('#xok'); o.textContent = t; o.className = bad ? 'err' : 'ok'; };
-    async function run(change, message, done) {
+    async function run(change, message, done, r) {
       const by = $('#xby').value;
       if (!by) { say('Choose who you are first (You are).', true); return; }
       view.querySelectorAll('button').forEach(b => { b.disabled = true; });
       say('Saving…');
-      try { await extCommit(change, by + ': ' + message); render(); say(done); }
+      try { await extCommit(change, by + ': ' + message); if (r) delete XDRAFT[dkey(r)]; render(); say(done); }
       catch (e) { render(); say('Not saved: ' + e.message, true); }
     }
     view.querySelectorAll('[data-save]').forEach(b => b.onclick = () => {
@@ -601,11 +622,11 @@ svg .tk { fill: var(--fg); font-weight: 500 }
       if (!(qty > 0)) { say('Enter how much per day, above 0.', true); return; }
       if (!source) { say('Enter the source - who supplies it or who it is sold to.', true); return; }
       const e = { member: m.name, ticker: r.t, cx: r.cx, side: r.side, qty, source, by: $('#xby').value, at: new Date().toISOString() };
-      run(es => es.filter(x => !sameKey(x, e)).concat([e]), m.name + ' ' + r.t + ' ' + r.cx + ' ' + r.side + ' ' + qty, 'Saved ' + r.t + ' at ' + r.cx + '.');
+      run(es => es.filter(x => !sameKey(x, e)).concat([e]), m.name + ' ' + r.t + ' ' + r.cx + ' ' + r.side + ' ' + qty, 'Saved ' + r.t + ' at ' + r.cx + '.', r);
     });
     view.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
-      const e = R[+b.dataset.del].e;
-      run(es => es.filter(x => !sameKey(x, e)), 'remove ' + m.name + ' ' + e.ticker + ' ' + e.cx + ' ' + e.side, 'Removed ' + e.ticker + ' at ' + e.cx + '.');
+      const r = R[+b.dataset.del], e = r.e;
+      run(es => es.filter(x => !sameKey(x, e)), 'remove ' + m.name + ' ' + e.ticker + ' ' + e.cx + ' ' + e.side, 'Removed ' + e.ticker + ' at ' + e.cx + '.', r);
     });
     view.querySelectorAll('[data-orphan]').forEach(b => b.onclick = () => {
       const e = orphans[+b.dataset.orphan];
