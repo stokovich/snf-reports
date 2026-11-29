@@ -50,6 +50,13 @@ def main():
         data["dispatch"] = {"token": token, "repo": os.environ.get("GITHUB_REPOSITORY", ""),
                             "workflow": "build.yml", "ref": "main"}
         plain = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    # the External tab: a token that can only read and write the private repo of the external changes, also
+    # inside the encrypted report
+    ext = os.environ.get("EXTERNAL_TOKEN")
+    if ext:
+        data = json.loads(plain)
+        data["external"] = {"token": ext, "repo": os.environ.get("EXTERNAL_REPO", ""), "path": "external.json"}
+        plain = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     env = encrypt(plain, password)
     if decrypt(env, password) != plain:
         sys.exit("round trip failed")

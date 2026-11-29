@@ -19,6 +19,22 @@ Tests (not run by the build - run them by hand after a change of the split): `py
 `SNF_SYSTEMS` = a FIO `/systemstars` dump adds the check of the split accepted on 28.11.2026, a snapshot of the
 corp sheet in `_local/<member>/` the check of its planet ids.
 
+## External changes
+
+The External tab: a member marks what the game does not show - a deficit covered by a supplier outside the group,
+or a surplus already sold outside - per material and exchange (MOR / HUB), with the quantity per day and the source.
+Matrix, Member and Who can supply count what is left (a deficit only up to zero, a surplus only down to zero) and
+mark the changed cell with a blue corner (◆ in Member); the tooltip gives the number from the game, the change and
+its source. A single base in Member is shown without them. No validity date (Stokich, 29.11.2026).
+
+The entries are `external.json` in the private repo `stokovich/snf-external`, read and written by the page through
+the GitHub API - a save shows at once, every save is a commit there. The token is the secret `EXTERNAL_TOKEN` of
+this repo: fine-grained, `snf-external` only, Contents read and write, no expiry; `tools/encrypt.py` puts it in the
+encrypted report next to the dispatch token, so only those who know the password get it. Without the secret the tab
+says "not set up" and the numbers are the game's. A file the page cannot load hides all external changes and the
+page says so above the members - never a half-applied set. Two saves at once: the page always saves onto the newest
+file and retries once when GitHub refuses the old version.
+
 ## The hourly rebuild
 
 GitHub runs the `schedule` of `.github/workflows/build.yml` late or not at all (25.11.2026: one run in five hours),

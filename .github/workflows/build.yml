@@ -48,6 +48,8 @@ jobs:
         env:
           SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
           DISPATCH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}
+          EXTERNAL_TOKEN: ${{ secrets.EXTERNAL_TOKEN }}
+          EXTERNAL_REPO: stokovich/snf-external
         run: |
           mkdir -p _site
           cp site/index.html _site/
