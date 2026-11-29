@@ -35,6 +35,13 @@ says "not set up" and the numbers are the game's. A file the page cannot load hi
 page says so above the members - never a half-applied set. Two saves at once: the page always saves onto the newest
 file and retries once when GitHub refuses the old version.
 
+## FIO in the middle of an update
+
+A build that asks FIO while the game is sending it a member's production can get orders without their outputs
+(29.11.2026 09:46: STOKOVICH with all the inputs and almost no outputs). `fio_report.incomplete_orders` counts them;
+the member's production is asked again up to three times, 20 s apart, and if it is still incomplete the build stops
+("FIO gives production orders without outputs") and the site keeps the previous build.
+
 ## The hourly rebuild
 
 GitHub runs the `schedule` of `.github/workflows/build.yml` late or not at all (25.11.2026: one run in five hours),

@@ -57,6 +57,12 @@ def add(bucket, ticker, field, value):
     row[field] += value
 
 
+def incomplete_orders(lines):
+    """The number of queued or running orders with no output of a positive amount - FIO in the middle of an update."""
+    return sum(1 for l in (lines or []) for o in (l.get("Orders") or [])
+               if not any((x.get("MaterialAmount") or 0) > 0 for x in (o.get("Outputs") or [])))
+
+
 def production_burn(lines, sites):
     """{site_id: {ticker: {in, out}}} from FIO production lines."""
     any_recurring = any(o.get("Recurring") for l in lines for o in (l.get("Orders") or []))
@@ -184,6 +190,17 @@ def main():
         r = {}
         for ep in ("sites", "production", "workforce"):
             r[ep + "_status"], r[ep] = need(f"/{ep}/{name}", key, (200, 401, 403, 404))
+        # FIO caught while the game is sending it a member's production gives orders without their outputs
+        # (29.11.2026 09:46: STOKOVICH with the inputs and 2 outputs of 100) - every recipe has an output, so
+        # such an answer is asked again; still incomplete - the build stops and the site keeps the previous one
+        for i in range(3):
+            if not incomplete_orders(r.get("production")):
+                break
+            time.sleep(20)
+            r["production_status"], r["production"] = need(f"/production/{name}", key, (200, 401, 403, 404))
+        else:
+            sys.exit(f"FIO gives production orders without outputs for a member ({incomplete_orders(r['production'])})"
+                     " - the site keeps the previous build")
         raw[name] = r
 
     # the needs per 100 workers of every tier, from whatever workforce the group shares; luxury = not essential

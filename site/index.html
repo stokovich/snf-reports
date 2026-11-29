@@ -118,6 +118,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
   <header style="display:grid;gap:8px">
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end">
       <span class="tag" id="upd-status" role="status"></span>
+      <button class="btn ghost" type="button" id="theme" title="Light or dark colours; Auto follows the device">Theme: Auto</button>
       <button class="btn ghost" type="button" id="update" title="Get fresh data from FIO now instead of waiting for the hourly update">Update now</button>
       <button class="btn ghost" type="button" id="signout">Sign out</button>
     </div>
@@ -170,8 +171,23 @@ svg .tk { fill: var(--fg); font-weight: 500 }
   }
   function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
 
+  // ---------- the theme: Auto (the device), Light or Dark, remembered on this device; data-theme on <html> picks
+  // the colour tokens. The member colours and the heat map read the tokens, so a change draws the page again ----------
+  const THEMES = ['auto', 'light', 'dark'];
+  let theme = THEMES.includes(store('snf-theme')) ? store('snf-theme') : 'auto';
+  function applyTheme() {
+    if (theme === 'auto') document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', theme);
+    $('#theme').textContent = 'Theme: ' + theme[0].toUpperCase() + theme.slice(1);
+    if (members.length) { members.forEach((m, i) => m.color = css(MCOL[i % MCOL.length])); recolorChips(); render(); }
+  }
+  $('#theme').addEventListener('click', () => { theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]; store('snf-theme', theme); applyTheme(); });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (theme === 'auto') applyTheme(); });
+  function recolorChips() { document.querySelectorAll('#members .dot').forEach(d => { const m = members.find(x => x.name === d.dataset.m); if (m) d.style.background = m.color; }); }
+
   let D = null, members = [], state = { tab: (['matrix', 'member', 'match', 'external'].includes(store('snf-tab')) ? store('snf-tab') : 'matrix'), member: null, site: '',
     cx: (['MOR', 'HUB'].includes(store('snf-cx')) ? store('snf-cx') : '') };
+  applyTheme();
 
   // ---------- the exchange: All, or only the bases of MOR / HUB (D.region: member -> base -> "HUB" | "MOR") ----------
   let TOT = {};   // the totals of the members over the bases of the chosen exchange, cleared on every change
@@ -408,7 +424,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     D.members.forEach(m => {
       const has = members.includes(m);
       const wf = m.production === 'corp sheet' ? 'planned, from the corp sheet' : m.workforce === 'fio' ? 'workforce from FIO' : m.workforce === 'calculated' ? 'workforce calculated' : 'no access';
-      mw.appendChild(el('span', { className: 'chip' }, (has ? '<span class="dot" style="background:' + m.color + '"></span>' : '') +
+      mw.appendChild(el('span', { className: 'chip' }, (has ? '<span class="dot" data-m="' + esc(m.name) + '" style="background:' + m.color + '"></span>' : '') +
         '<b>' + esc(m.name) + '</b> <span class="tag' + (has ? (m.workforce === 'calculated' ? ' calc' : '') : ' warn') + '">' + (has ? m.bases + ' bases · ' + wf : (m.production.startsWith('no access') ? esc(m.production.replace('no access', 'no access in FIO')) : 'no production in FIO')) + '</span>'));
     });
     const cats = [...new Set(Object.values(D.materials).map(m => m[0]))].sort();
