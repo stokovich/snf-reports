@@ -134,6 +134,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     <div class="tabs" role="tablist" id="tabs"></div>
     <div class="ctl">
       <span class="tabs seg" id="cxbox" role="group" aria-label="Exchange" title="Only the bases near this exchange: HUB - fewer jumps from Hubur than from Moria, MOR - all the others"><button type="button" data-cx="">All</button><button type="button" data-cx="MOR">MOR</button><button type="button" data-cx="HUB">HUB</button></span>
+      <label for="tq">Ticker</label><input type="search" id="tq" placeholder="RAT, DW" autocomplete="off" spellcheck="false" style="width:110px;text-transform:uppercase" title="Only these tickers, exact: one or several, separated by a comma or a space">
       <label for="cat">Category</label>
       <select id="cat"><option value="">all</option></select>
       <label><input type="checkbox" id="lux"> without luxury needs</label>
@@ -436,7 +437,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
       b.onclick = () => { state.tab = v.id; store('snf-tab', v.id); render(); };
       tabs.appendChild(b);
     });
-    ['cat', 'lux', 'thr'].forEach(id => $('#' + id).addEventListener('input', render));
+    ['tq', 'cat', 'lux', 'thr'].forEach(id => $('#' + id).addEventListener('input', render));
     render();
   }
 
@@ -464,9 +465,14 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     if (r.ext.length) r.net = net;
     return r;
   }
+  // the ticker search of the bar - every tab: exact tickers, one or several ("RAT, DW" or "RAT DW"); empty - all
+  function tqOk(t) {
+    const want = $('#tq').value.toUpperCase().split(/[\s,;]+/).filter(Boolean);
+    return !want.length || want.includes(t);
+  }
   function tickers() {
     const cat = $('#cat').value, thr = +$('#thr').value || 0;
-    return Object.keys(D.materials).filter(t => (!cat || D.materials[t][0] === cat) &&
+    return Object.keys(D.materials).filter(t => tqOk(t) && (!cat || D.materials[t][0] === cat) &&
       shown().some(m => { const r = row(m.name, t); return r && ((Math.abs(r.net) >= thr && Math.abs(r.net) > 1e-9) || (r.ext.length && Math.abs(r.raw) >= thr)); }));
   }
   const groupNet = t => shown().reduce((a, m) => a + ((row(m.name, t) || {}).net || 0), 0);
@@ -528,7 +534,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     $('#ms').onchange = e => { state.site = e.target.value; render(); };
     const src = state.site ? D.sites[m.name][state.site] : total(m.name);
     const cat = $('#cat').value, thr = +$('#thr').value || 0;
-    const rs = Object.keys(src).filter(t => !cat || D.materials[t][0] === cat).map(t => Object.assign({ t }, row(m.name, t, state.site ? src : undefined))).filter(r => Math.abs(r.net) >= Math.max(thr, 1e-9) || (r.ext.length && Math.abs(r.raw) >= Math.max(thr, 1e-9)));
+    const rs = Object.keys(src).filter(t => tqOk(t) && (!cat || D.materials[t][0] === cat)).map(t => Object.assign({ t }, row(m.name, t, state.site ? src : undefined))).filter(r => Math.abs(r.net) >= Math.max(thr, 1e-9) || (r.ext.length && Math.abs(r.raw) >= Math.max(thr, 1e-9)));
     // by the sign of what is shown; a change brought to zero - by the number from the game
     const neg = rs.filter(r => r.net < -1e-9 || (Math.abs(r.net) < 1e-9 && r.ext.length && r.raw < 0)).sort((a, b) => a.net - b.net).slice(0, 25);
     const pos = rs.filter(r => r.net > 1e-9 || (Math.abs(r.net) < 1e-9 && r.ext.length && r.raw > 0)).sort((a, b) => b.net - a.net).slice(0, 25);
@@ -587,7 +593,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     CXS.forEach(cx => {
       if (state.cx && state.cx !== cx) return;
       Object.keys(ct[cx]).forEach(t => {
-        if (cat && D.materials[t][0] !== cat) return;
+        if (!tqOk(t) || (cat && D.materials[t][0] !== cat)) return;
         const base = netOf(ct[cx][t], t);
         if (Math.abs(base) < 0.005) return;
         const side = base < 0 ? 'deficit' : 'surplus';
@@ -600,7 +606,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     // the game, whatever the category, the luxury tick and the threshold), or only the filters hide it
     const mine = EXT.entries.filter(e => e.member === m.name && (!state.cx || e.cx === state.cx) && !R.some(r => r.e === e));
     const live = e => { const v = ct[e.cx][e.ticker]; const n = v ? v[1] - v[0] - v[2] : 0; return e.side === 'deficit' ? n <= -0.005 : n >= 0.005; };
-    const orphans = mine.filter(e => !live(e)), hidden = mine.length - orphans.length;
+    const orphans = mine.filter(e => !live(e) && tqOk(e.ticker)), hidden = mine.length - orphans.length;
     // what is typed in a row and not saved yet survives a save of another row and Update now
     const dkey = r => m.name + '|' + r.t + '|' + r.cx + '|' + r.side;
     const draft = r => XDRAFT[dkey(r)] || { q: r.e ? String(r.e.qty) : '', s: r.e ? r.e.source : '' };
@@ -619,7 +625,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
       (orphans.length ? '<div style="display:grid;gap:6px"><h2>No longer in the game</h2><p class="sub">The member no longer has this deficit or surplus at that exchange, so the entry changes nothing. Remove it when it is not needed.</p><div class="scroll"><table><tbody>' +
         orphans.map((e, k) => '<tr><td class="t">' + esc(e.ticker) + '</td><td class="cat">' + e.cx + ' · ' + e.side + '</td><td class="num ext">' + fmt(e.qty) + '</td><td class="cat">' + esc(e.source) + '</td><td class="cat">' + esc(e.by) + ', ' + day(e.at) + '</td><td class="cat"><button type="button" class="btn ghost mini" data-orphan="' + k + '">Remove</button></td></tr>').join('') +
         '</tbody></table></div></div>' : '') +
-      (hidden ? '<div class="tag">' + hidden + ' more entries of ' + esc(m.name) + ' are hidden by the category, the luxury tick or the threshold</div>' : ''));
+      (hidden ? '<div class="tag">' + hidden + ' more entries of ' + esc(m.name) + ' are hidden by the ticker search, the category, the luxury tick or the threshold</div>' : ''));
     view.querySelectorAll('input[data-k]').forEach(inp => inp.addEventListener('input', () => {
       const r = R[+inp.dataset.k];
       XDRAFT[dkey(r)] = { q: $('#xq' + inp.dataset.k).value, s: $('#xs' + inp.dataset.k).value };
