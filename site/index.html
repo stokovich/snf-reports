@@ -57,6 +57,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .seg { gap: 0 } .seg button { border-radius: 0; margin-left: -1px; padding: 3px 10px; font-size: 14px }
 .seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0 } .seg button:last-child { border-radius: 0 6px 6px 0 }
 .ctl { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 13px }
+.grp { display: inline-flex; flex-wrap: wrap; gap: 10px; align-items: center } .grp[hidden] { display: none }
 select, input[type="search"], input[type="number"] { font: 13px var(--f-body); color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px }
 input[type="number"] { width: 70px }
 button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
@@ -137,6 +138,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
       <label for="tq">Ticker</label><input type="search" id="tq" placeholder="RAT, DW" autocomplete="off" spellcheck="false" style="width:110px;text-transform:uppercase" title="Only these tickers, exact: one or several, separated by a comma or a space">
       <label for="cat">Category</label>
       <select id="cat"><option value="">all</option></select>
+      <span class="grp" id="mfilt" title="Only the materials this member runs short of / has in excess - who could help them, whom they could help"><label for="fdef">Deficit of</label><select id="fdef"><option value="">anyone</option></select><label for="fsur">Surplus of</label><select id="fsur"><option value="">anyone</option></select></span>
       <label><input type="checkbox" id="lux"> without luxury needs</label>
       <label for="thr">threshold</label><input type="number" id="thr" min="0" step="1" value="5"><span class="tag">/day</span>
     </div>
@@ -148,6 +150,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     <div><b>How it is calculated.</b> Output and input of the production lines as Refined PrUn's XIT BURN does it: the queued orders of every line (only the recurring ones when the member has any), each as amount × capacity ÷ their total time in days. Workforce: the needs FIO reports for the base; for a member who does not share workforce with the group it is calculated from the workers the buildings require.</div>
     <div><b>All / MOR / HUB.</b> Only the bases near that exchange are counted: a base is HUB when its system is fewer jumps from Hubur (TD-203) than from Moria (OT-580), every other base is MOR. A member with no base there is left out.</div>
     <div><b>External.</b> What the game does not show, entered by the members in the External tab: a deficit covered by a supplier outside the group, or a surplus already sold outside, per exchange. The other tabs count what is left (never past zero) and mark the cell with a blue corner; hover it for the source. A single base in Member is shown without them.</div>
+    <div><b>Deficit of / Surplus of.</b> In Matrix and Who can supply: only the materials the chosen member runs short of (who could help them) or has in excess (whom they could help), at least the threshold; both chosen - what one can give the other.</div>
     <div><b>Net</b> = output − input − workforce. Positive is a surplus, negative a deficit. The threshold hides materials where no member reaches that value.</div>
   </div>
 </div>
@@ -430,6 +433,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     });
     const cats = [...new Set(Object.values(D.materials).map(m => m[0]))].sort();
     cats.forEach(c => $('#cat').appendChild(el('option', { value: c }, esc(c))));
+    members.forEach(m => ['#fdef', '#fsur'].forEach(s => $(s).appendChild(el('option', { value: m.name }, esc(m.name)))));
     const tabs = $('#tabs');
     VARIANTS.forEach(v => {
       const b = el('button', { type: 'button', id: 'tab-' + v.id }, v.name);
@@ -437,7 +441,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
       b.onclick = () => { state.tab = v.id; store('snf-tab', v.id); render(); };
       tabs.appendChild(b);
     });
-    ['tq', 'cat', 'lux', 'thr'].forEach(id => $('#' + id).addEventListener('input', render));
+    ['tq', 'cat', 'fdef', 'fsur', 'lux', 'thr'].forEach(id => $('#' + id).addEventListener('input', render));
     render();
   }
 
@@ -470,9 +474,16 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     const want = $('#tq').value.toUpperCase().split(/[\s,;]+/).filter(Boolean);
     return !want.length || want.includes(t);
   }
+  // Deficit of / Surplus of (Matrix, Who can supply): only the materials that member is short of / has in excess,
+  // at least the threshold, after the external changes; both chosen - both at once
+  function sideOk(t, thr) {
+    const lim = Math.max(thr, 1e-9), on = (name, sign) => { const r = name && row(name, t); return !name || (r && sign * r.net >= lim); };
+    return on($('#fdef').value, -1) && on($('#fsur').value, 1);
+  }
+  const sideNote = () => ($('#fdef').value ? ' · only the deficits of ' + esc($('#fdef').value) : '') + ($('#fsur').value ? ' · only the surpluses of ' + esc($('#fsur').value) : '');
   function tickers() {
     const cat = $('#cat').value, thr = +$('#thr').value || 0;
-    return Object.keys(D.materials).filter(t => tqOk(t) && (!cat || D.materials[t][0] === cat) &&
+    return Object.keys(D.materials).filter(t => tqOk(t) && (!cat || D.materials[t][0] === cat) && sideOk(t, thr) &&
       shown().some(m => { const r = row(m.name, t); return r && ((Math.abs(r.net) >= thr && Math.abs(r.net) > 1e-9) || (r.ext.length && Math.abs(r.raw) >= thr)); }));
   }
   const groupNet = t => shown().reduce((a, m) => a + ((row(m.name, t) || {}).net || 0), 0);
@@ -485,6 +496,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     if (!D) return;
     VARIANTS.forEach(v => $('#tab-' + v.id).setAttribute('aria-selected', String(v.id === state.tab)));
     document.querySelectorAll('#cxbox button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cx === state.cx)));
+    $('#mfilt').hidden = state.tab === 'member' || state.tab === 'external';
     const view = $('#view');
     view.innerHTML = '';
     ({ matrix, member, match, external }[state.tab] || matrix)(view);
@@ -516,7 +528,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
         return '<td class="num cell' + (r.ext.length ? ' adj' : '') + '" style="' + heat(r.net, max) + '" title="' + esc(m.name + ' · ' + t + ': output ' + fmt(r.out) + ', input ' + fmt(r.in) + ', workforce ' + fmt(r.wf) + extTip(r)) + '">' + (Math.abs(r.net) < 1e-9 ? '0' : fmt(r.net, true)) + '</td>';
       }).join('') + '<td class="num cell" style="' + heat(g[t], max) + '"><b>' + fmt(g[t], true) + '</b></td></tr>';
     });
-    view.insertAdjacentHTML('beforeend', h + '</tbody></table></div><div class="tag">' + ts.length + ' materials</div>');
+    view.insertAdjacentHTML('beforeend', h + '</tbody></table></div><div class="tag">' + ts.length + ' materials' + sideNote() + '</div>');
   }
 
   // ---------- Member ----------
@@ -569,7 +581,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
         '<td class="num ' + (r.N > r.H ? 'neg' : '') + '">' + (r.N > r.H ? fmt(r.N - r.H) : '-') + '</td></tr>';
     });
     const full = ts.filter(r => r.H >= r.N).length;
-    view.insertAdjacentHTML('beforeend', h + '</tbody></table></div><div class="tag">' + ts.length + ' materials in deficit · ' + full + ' fully covered inside the group</div>');
+    view.insertAdjacentHTML('beforeend', h + '</tbody></table></div><div class="tag">' + ts.length + ' materials in deficit · ' + full + ' fully covered inside the group' + sideNote() + '</div>');
   }
 
   // ---------- External ----------
