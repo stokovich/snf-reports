@@ -433,7 +433,6 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     });
     const cats = [...new Set(Object.values(D.materials).map(m => m[0]))].sort();
     cats.forEach(c => $('#cat').appendChild(el('option', { value: c }, esc(c))));
-    members.forEach(m => ['#fdef', '#fsur'].forEach(s => $(s).appendChild(el('option', { value: m.name }, esc(m.name)))));
     const tabs = $('#tabs');
     VARIANTS.forEach(v => {
       const b = el('button', { type: 'button', id: 'tab-' + v.id }, v.name);
@@ -480,6 +479,17 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     const lim = Math.max(thr, 1e-9), on = (name, sign) => { const r = name && row(name, t); return !name || (r && sign * r.net >= lim); };
     return on($('#fdef').value, -1) && on($('#fsur').value, 1);
   }
+  // the two lists: only the members with bases at the chosen exchange, and never the member chosen in the other one
+  // (short and in excess at once is never true); a choice that is no longer offered goes back to "anyone"
+  function fillSides() {
+    const names = shown().map(m => m.name), d = $('#fdef'), s = $('#fsur');
+    const dv = names.includes(d.value) ? d.value : '', sv = names.includes(s.value) && s.value !== dv ? s.value : '';
+    const fill = (sel, v, other) => {
+      sel.innerHTML = '<option value="">anyone</option>' + names.filter(n => n !== other).map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('');
+      sel.value = v;
+    };
+    fill(d, dv, sv); fill(s, sv, dv);
+  }
   const sideNote = () => ($('#fdef').value ? ' · only the deficits of ' + esc($('#fdef').value) : '') + ($('#fsur').value ? ' · only the surpluses of ' + esc($('#fsur').value) : '');
   function tickers() {
     const cat = $('#cat').value, thr = +$('#thr').value || 0;
@@ -497,6 +507,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     VARIANTS.forEach(v => $('#tab-' + v.id).setAttribute('aria-selected', String(v.id === state.tab)));
     document.querySelectorAll('#cxbox button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cx === state.cx)));
     $('#mfilt').hidden = state.tab === 'member' || state.tab === 'external';
+    fillSides();
     const view = $('#view');
     view.innerHTML = '';
     ({ matrix, member, match, external }[state.tab] || matrix)(view);
