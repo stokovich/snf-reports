@@ -25,7 +25,8 @@ The Technology list in the bar (every tab) keeps only the materials that a build
 gives out in the group's bases - the expertise FIO gives the building (`/building/allbuildings`, e.g. METALLURGY).
 The buildings come from the orders the burn counts (`fio_report.queued_orders`; the building is the start of the
 recipe name, "SME:..."), for a member from the corp sheet from the recipes its keys match. One list for the whole
-group, both exchanges. A material only the workforce uses, or one whose buildings have no expertise, has none.
+group, both exchanges. A material that gets none so (only the workforce uses it, e.g. PWO) gets the expertise of the
+buildings that make it in the game (allbuildings Recipes); an ore nobody in the group extracts or uses has none.
 It is the third field of `materials` in the data; data built before it hide the list.
 Tests: `tests/test_technology.py`.
 

@@ -93,14 +93,37 @@ def production_buildings(lines, name_to_ticker=None):
     return res
 
 
-def material_tech(bld_by_ticker, buildings):
+def game_makers(buildings):
+    """{ticker: {building ticker}} - the buildings whose recipes in the game give the material out (allbuildings
+    Recipes; the extractors have no recipe output, so ores and gases are not here)."""
+    res = {}
+    for bt, b in buildings.items():
+        for rec in b.get("Recipes") or []:
+            for o in rec.get("Outputs") or []:
+                if o.get("CommodityTicker"):
+                    res.setdefault(o["CommodityTicker"], set()).add(bt)
+    return res
+
+
+def material_tech(bld_by_ticker, buildings, used=()):
     """{ticker: [expertise]} sorted - the expertise of those buildings (FIO allbuildings, e.g. METALLURGY); a building
-    without one (CM, the habitats, the storages) adds nothing, a material only the workforce uses has none."""
+    without one (CM, the habitats, the storages) adds nothing. A material of `used` that gets none so (only the
+    workforce of the group uses it, e.g. PWO) gets the expertise of the buildings that make it in the game
+    (Stokich, 10.12.2026: "те реално пак се произвеждат с определена технология")."""
+    def ex_of(bts):
+        return sorted({(buildings.get(b) or {}).get("Expertise") for b in bts} - {None, ""})
     res = {}
     for t, bts in bld_by_ticker.items():
-        ex = sorted({(buildings.get(b) or {}).get("Expertise") for b in bts} - {None, ""})
+        ex = ex_of(bts)
         if ex:
             res[t] = ex
+    makers = None
+    for t in used:
+        if t not in res:
+            makers = makers if makers is not None else game_makers(buildings)
+            ex = ex_of(makers.get(t, ()))
+            if ex:
+                res[t] = ex
     return res
 
 
@@ -344,7 +367,7 @@ def main():
                 if abs(v["in"]) + abs(v["out"]) + abs(v["wf"]) > 0}
 
     used = sorted({t for d in data.values() for t in d["total"]})
-    tech = material_tech(bld, buildings)
+    tech = material_tech(bld, buildings, used)
     out = {
         "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "group": group,

@@ -53,6 +53,16 @@ class Technology(unittest.TestCase):
         tech = fio_report.material_tech({"DW": {"HB1"}, "X": {"??"}, "FE": {"SME", "HB1"}}, BUILDINGS)
         self.assertEqual(tech, {"FE": ["METALLURGY"]})
 
+    def test_workforce_only_gets_the_game_maker(self):
+        # PWO: nobody in the group makes or uses it in a line - the expertise of the building that makes it in the
+        # game; FE has its own from the group, the game's maker does not add to it; an ore has no maker - none
+        bl = dict(BUILDINGS, BMP={"Ticker": "BMP", "Expertise": "MANUFACTURING",
+                                  "Recipes": [{"Outputs": [{"CommodityTicker": "PWO", "Amount": 1}]}]},
+                  SM2={"Ticker": "SM2", "Expertise": "CHEMISTRY",
+                       "Recipes": [{"Outputs": [{"CommodityTicker": "FE", "Amount": 1}]}]})
+        tech = fio_report.material_tech({"FE": {"SME"}}, bl, ["FE", "PWO", "FEO"])
+        self.assertEqual(tech, {"FE": ["METALLURGY"], "PWO": ["MANUFACTURING"]})
+
     def test_burn_unchanged(self):
         lines = [line(order("SME:=>FE", ["FEO"], ["FE"]), order("SME:=>FE", ["FEO"], ["FE"], started=True))]
         self.assertEqual(fio_report.production_burn(lines, []), {"s1": {"FEO": {"in": 1.0, "out": 0.0, "wf": 0.0},
