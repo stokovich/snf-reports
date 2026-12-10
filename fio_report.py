@@ -77,13 +77,14 @@ def queued_orders(lines):
     return res
 
 
-def production_buildings(lines):
+def production_buildings(lines, name_to_ticker=None):
     """{ticker: {building ticker}} - the buildings whose counted orders (queued_orders) take the material in or give it
-    out; the building is the start of the recipe name ("SL:=>6xIDC" - SL). For the Technology filter of the page."""
+    out; the building is the start of the recipe name ("SL:=>6xIDC" - SL), or for an order without one the line's
+    Type through name_to_ticker (allbuildings Name -> Ticker). For the Technology filter of the page."""
     res = {}
-    for _, orders in queued_orders(lines):
+    for line, orders in queued_orders(lines):
         for o in orders:
-            bt = (o.get("StandardRecipeName") or "").split(":")[0].strip()
+            bt = (o.get("StandardRecipeName") or "").split(":")[0].strip() or (name_to_ticker or {}).get(line.get("Type"))
             if not bt:
                 continue
             for x in (o.get("Inputs") or []) + (o.get("Outputs") or []):
@@ -208,6 +209,7 @@ def main():
     system_name = {s["NaturalId"]: s.get("Name") for s in (systems or [])}
     region_of = exchange_region(systems or [])
     buildings = {b["Ticker"]: b for b in (bl or [])}
+    name_to_ticker = {b.get("Name"): b["Ticker"] for b in (bl or []) if b.get("Name")}
 
     def display_name(name):
         """An unnamed planet (FIO gives its natural id, e.g. OT-442a) in a named system is shown as the game
@@ -273,7 +275,7 @@ def main():
         site_name = {k: display_name(v) for k, v in site_name.items()}
         regions[name] = {site_name[k]: region_of(site_pid.get(k)) for k in site_name}
         prod = production_burn(r.get("production") or [], sites) if r.get("production") is not None else {}
-        for t, bts in production_buildings(r.get("production") or []).items():
+        for t, bts in production_buildings(r.get("production") or [], name_to_ticker).items():
             bld.setdefault(t, set()).update(bts)
         if r.get("workforce") is not None:
             wf, wf_src = workforce_real(r["workforce"]), "fio"

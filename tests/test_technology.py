@@ -70,6 +70,27 @@ class Technology(unittest.TestCase):
         self.assertEqual(res["Someone"]["unmatched"], [])
         self.assertEqual(res["Someone"]["bld"], {"GRN": {"FP"}, "RAT": {"FP"}})
 
+    def test_sheet_member_extraction(self):
+        # an extractor has no recipe - its output (outputs tab) still gets the building (audit PU-SNF-TECH, remark 1);
+        # a key whose material the base does not give out adds nothing
+        tabs = {"outputs": [["u", "pid", "mat", "amt"], ["Someone", "AB-123a", "LIO", "442.9"]],
+                "bases": [["u", "name", "", "", "Buildings EXT"], ["Someone", "Base", "", "", "1", "AB-123a"]],
+                "helper": [["h"] * 13, ["Someone", "", "EXT-LIO", "", "", "AB-123a", "", "", "", "", "", "", "0"],
+                           ["Someone", "", "RIG-H2O", "", "", "AB-123a", "", "", "", "", "", "", "0"]]}
+        with mock.patch.object(sheet_members, "fetch_tab", side_effect=lambda sid, gid: tabs[
+                {v: k for k, v in sheet_members.TABS.items()}[gid]]):
+            res = sheet_members.members_from_sheet("x", ["Someone"], [], {"EXT": {}}, {}, lambda n: n)
+        self.assertEqual(res["Someone"]["bld"], {"LIO": {"EXT"}})
+        self.assertEqual(res["Someone"]["unmatched"], [])
+        self.assertEqual(fio_report.material_tech(res["Someone"]["bld"], {"EXT": {"Expertise": "RESOURCE_EXTRACTION"}}),
+                         {"LIO": ["RESOURCE_EXTRACTION"]})
+
+    def test_order_without_recipe_name_uses_the_line_type(self):
+        ln = line(order("", ["H2O"], ["GRN"]))
+        ln["Type"] = "farm"
+        self.assertEqual(fio_report.production_buildings([ln], {"farm": "FRM"}), {"H2O": {"FRM"}, "GRN": {"FRM"}})
+        self.assertEqual(fio_report.production_buildings([ln]), {})
+
 
 if __name__ == "__main__":
     unittest.main()

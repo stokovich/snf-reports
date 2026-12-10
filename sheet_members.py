@@ -129,7 +129,15 @@ def members_from_sheet(sheet_id, names, recipes_list, buildings, needs, display_
             continue
         name = want[r[0].strip().lower()]
         key, pid, cycles = r[2].strip(), r[5].strip(), num(r[12])
-        if not key or cycles <= 0 or key.split("-")[0] in ("EXT", "COL", "RIG"):
+        bt, *toks = key.split("-")
+        if bt in ("EXT", "COL", "RIG"):
+            # extraction: no recipe; its output is in the outputs tab - the building still gives it its technology
+            # (audit PU-SNF-TECH, remark 1: LIO of a sheet member had none)
+            for t in toks:
+                if t in outs.get((name, pid), {}):
+                    res[name]["bld"].setdefault(t, set()).add(bt)
+            continue
+        if not key or cycles <= 0:
             continue
         rec = match_recipe(key, recipes, outs.get((name, pid), {}), cycles)
         if not rec:
