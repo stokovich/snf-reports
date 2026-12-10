@@ -65,13 +65,14 @@ def match_recipe(key, recipes, out_by_mat, cycles):
 
 
 def members_from_sheet(sheet_id, names, recipes_list, buildings, needs, display_name):
-    """{name: {"sites": {base: {ticker: {in, out, wf}}}, "bases": n, "unmatched": [keys]}}"""
+    """{name: {"sites": {base: {ticker: {in, out, wf}}}, "bases": n, "unmatched": [keys],
+    "bld": {ticker: {building ticker}}}} - bld: the buildings of the matched recipes, inputs and outputs (Technology)"""
     tabs = {k: fetch_tab(sheet_id, g) for k, g in TABS.items()}
     recipes = {}
     for rec in recipes_list:
         recipes.setdefault(rec["BuildingTicker"], []).append(rec)
     want = {n.lower(): n for n in names}
-    res = {n: {"sites": {}, "pids": {}, "bases": 0, "unmatched": []} for n in names}
+    res = {n: {"sites": {}, "pids": {}, "bases": 0, "unmatched": [], "bld": {}} for n in names}
 
     def bucket(name, base, pid):
         res[name]["pids"].setdefault(base, pid)   # the planet's natural id - for the exchange split
@@ -137,4 +138,6 @@ def members_from_sheet(sheet_id, names, recipes_list, buildings, needs, display_
         b = bucket(name, names_by_pid.get((name, pid), display_name(pid)), pid)
         for x in rec["Inputs"]:
             add(b, x["Ticker"], "in", x["Amount"] * cycles)
+        for x in rec["Inputs"] + (rec.get("Outputs") or []):
+            res[name]["bld"].setdefault(x["Ticker"], set()).add(rec["BuildingTicker"])
     return res

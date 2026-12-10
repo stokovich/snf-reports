@@ -138,6 +138,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
       <label for="tq">Ticker</label><input type="search" id="tq" placeholder="RAT, DW" autocomplete="off" spellcheck="false" style="width:110px;text-transform:uppercase" title="Only these tickers, exact: one or several, separated by a comma or a space">
       <label for="cat">Category</label>
       <select id="cat"><option value="">all</option></select>
+      <span class="grp" id="techbox" title="Only the materials that a building of this technology in the group's bases takes in or gives out (the queued orders of the production lines; for a member from the corp sheet - its recipes). A material only the workforce uses has none."><label for="tech">Technology</label><select id="tech"><option value="">all</option></select></span>
       <span class="grp" id="mfilt" title="Only the materials this member runs short of / has in excess - who could help them, whom they could help"><label for="fdef">Deficit of</label><select id="fdef"><option value="">anyone</option></select><label for="fsur">Surplus of</label><select id="fsur"><option value="">anyone</option></select></span>
       <label><input type="checkbox" id="lux"> without luxury needs</label>
       <label for="thr">threshold</label><input type="number" id="thr" min="0" step="1" value="5"><span class="tag">/day</span>
@@ -150,6 +151,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     <div><b>How it is calculated.</b> Output and input of the production lines as Refined PrUn's XIT BURN does it: the queued orders of every line (only the recurring ones when the member has any), each as amount × capacity ÷ their total time in days. Workforce: the needs FIO reports for the base; for a member who does not share workforce with the group it is calculated from the workers the buildings require.</div>
     <div><b>All / MOR / HUB.</b> Only the bases near that exchange are counted: a base is HUB when its system is fewer jumps from Hubur (TD-203) than from Moria (OT-580), every other base is MOR. A member with no base there is left out.</div>
     <div><b>External.</b> What the game does not show, entered by the members in the External tab: a deficit covered by a supplier outside the group, or a surplus already sold outside, per exchange. The other tabs count what is left (never past zero) and mark the cell with a blue corner; hover it for the source. A single base in Member is shown without them.</div>
+    <div><b>Technology.</b> Only the materials that a building of that technology (expertise) takes in or gives out in the group's bases - from the queued orders of the production lines, for a member from the corp sheet from its recipes. A material only the workforce uses has no technology.</div>
     <div><b>Deficit of / Surplus of.</b> In Matrix and Who can supply: only the materials the chosen member runs short of (who could help them) or has in excess (whom they could help), at least the threshold; both chosen - what one can give the other.</div>
     <div><b>Net</b> = output − input − workforce. Positive is a surplus, negative a deficit. The threshold hides materials where no member reaches that value.</div>
   </div>
@@ -321,7 +323,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     $('#cxbox').hidden = !D.region;
     if (!D.region) state.cx = '';
     $('#lock').hidden = true; $('#app').hidden = false;
-    if (members.length) { $('#members').innerHTML = ''; $('#tabs').innerHTML = ''; const c = $('#cat'); while (c.options.length > 1) c.remove(1); }
+    if (members.length) { $('#members').innerHTML = ''; $('#tabs').innerHTML = ''; ['#cat', '#tech'].forEach(s => { const c = $(s); while (c.options.length > 1) c.remove(1); }); }
     // loadExt first: it marks the external changes as loading before init() draws the page, so the External tab
     // never shows "not set up" for the moment the file is on its way
     loadExt();
@@ -433,6 +435,10 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     });
     const cats = [...new Set(Object.values(D.materials).map(m => m[0]))].sort();
     cats.forEach(c => $('#cat').appendChild(el('option', { value: c }, esc(c))));
+    const techs = [...new Set(Object.values(D.materials).flatMap(m => m[2] || []))].sort((a, b) => techName(a).localeCompare(techName(b)));
+    $('#techbox').hidden = !techs.length;
+    if (!techs.length) $('#tech').value = '';
+    techs.forEach(x => $('#tech').appendChild(el('option', { value: x }, esc(techName(x)))));
     const tabs = $('#tabs');
     VARIANTS.forEach(v => {
       const b = el('button', { type: 'button', id: 'tab-' + v.id }, v.name);
@@ -440,7 +446,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
       b.onclick = () => { state.tab = v.id; store('snf-tab', v.id); render(); };
       tabs.appendChild(b);
     });
-    ['tq', 'cat', 'fdef', 'fsur', 'lux', 'thr'].forEach(id => $('#' + id).addEventListener('input', render));
+    ['tq', 'cat', 'tech', 'fdef', 'fsur', 'lux', 'thr'].forEach(id => $('#' + id).addEventListener('input', render));
     render();
   }
 
@@ -468,6 +474,16 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     if (r.ext.length) r.net = net;
     return r;
   }
+  // Category and Technology of the bar - every tab; the technology is the expertise of the buildings that take the
+  // material in or give it out (D.materials[t][2], e.g. METALLURGY)
+  const TECH = { AGRICULTURE: 'Agriculture', CHEMISTRY: 'Chemistry', CONSTRUCTION: 'Construction', ELECTRONICS: 'Electronics',
+    FOOD_INDUSTRIES: 'Food industries', FUEL_REFINING: 'Fuel refining', MANUFACTURING: 'Manufacturing', METALLURGY: 'Metallurgy',
+    RESOURCE_EXTRACTION: 'Resource extraction' };
+  const techName = x => TECH[x] || x.charAt(0) + x.slice(1).toLowerCase().replace(/_/g, ' ');
+  function catOk(t) {
+    const cat = $('#cat').value, tech = $('#tech').value, m = D.materials[t] || ['', 0, []];
+    return (!cat || m[0] === cat) && (!tech || (m[2] || []).includes(tech));
+  }
   // the ticker search of the bar - every tab: exact tickers, one or several ("RAT, DW" or "RAT DW"); empty - all
   function tqOk(t) {
     const want = $('#tq').value.toUpperCase().split(/[\s,;]+/).filter(Boolean);
@@ -492,8 +508,8 @@ svg .tk { fill: var(--fg); font-weight: 500 }
   }
   const sideNote = () => ($('#fdef').value ? ' · only the deficits of ' + esc($('#fdef').value) : '') + ($('#fsur').value ? ' · only the surpluses of ' + esc($('#fsur').value) : '');
   function tickers() {
-    const cat = $('#cat').value, thr = +$('#thr').value || 0;
-    return Object.keys(D.materials).filter(t => tqOk(t) && (!cat || D.materials[t][0] === cat) && sideOk(t, thr) &&
+    const thr = +$('#thr').value || 0;
+    return Object.keys(D.materials).filter(t => tqOk(t) && catOk(t) && sideOk(t, thr) &&
       shown().some(m => { const r = row(m.name, t); return r && ((Math.abs(r.net) >= thr && Math.abs(r.net) > 1e-9) || (r.ext.length && Math.abs(r.raw) >= thr)); }));
   }
   const groupNet = t => shown().reduce((a, m) => a + ((row(m.name, t) || {}).net || 0), 0);
@@ -556,8 +572,8 @@ svg .tk { fill: var(--fg); font-weight: 500 }
     $('#mm').onchange = e => { state.member = e.target.value; state.site = ''; render(); };
     $('#ms').onchange = e => { state.site = e.target.value; render(); };
     const src = state.site ? D.sites[m.name][state.site] : total(m.name);
-    const cat = $('#cat').value, thr = +$('#thr').value || 0;
-    const rs = Object.keys(src).filter(t => tqOk(t) && (!cat || D.materials[t][0] === cat)).map(t => Object.assign({ t }, row(m.name, t, state.site ? src : undefined))).filter(r => Math.abs(r.net) >= Math.max(thr, 1e-9) || (r.ext.length && Math.abs(r.raw) >= Math.max(thr, 1e-9)));
+    const thr = +$('#thr').value || 0;
+    const rs = Object.keys(src).filter(t => tqOk(t) && catOk(t)).map(t => Object.assign({ t }, row(m.name, t, state.site ? src : undefined))).filter(r => Math.abs(r.net) >= Math.max(thr, 1e-9) || (r.ext.length && Math.abs(r.raw) >= Math.max(thr, 1e-9)));
     // by the sign of what is shown; a change brought to zero - by the number from the game
     const neg = rs.filter(r => r.net < -1e-9 || (Math.abs(r.net) < 1e-9 && r.ext.length && r.raw < 0)).sort((a, b) => a.net - b.net).slice(0, 25);
     const pos = rs.filter(r => r.net > 1e-9 || (Math.abs(r.net) < 1e-9 && r.ext.length && r.raw > 0)).sort((a, b) => b.net - a.net).slice(0, 25);
@@ -612,11 +628,11 @@ svg .tk { fill: var(--fg); font-weight: 500 }
       '<span class="tag">per day · saved for everyone at once · the threshold hides the small ones</span></div><div class="ok" id="xok" role="status"></div>');
     $('#xm').onchange = e => { state.member = e.target.value; render(); };
     $('#xby').onchange = e => store('snf-me', e.target.value);
-    const ct = cxTotals(m.name), cat = $('#cat').value, thr = +$('#thr').value || 0, R = [];
+    const ct = cxTotals(m.name), thr = +$('#thr').value || 0, R = [];
     CXS.forEach(cx => {
       if (state.cx && state.cx !== cx) return;
       Object.keys(ct[cx]).forEach(t => {
-        if (!tqOk(t) || (cat && D.materials[t][0] !== cat)) return;
+        if (!tqOk(t) || !catOk(t)) return;
         const base = netOf(ct[cx][t], t);
         if (Math.abs(base) < 0.005) return;
         const side = base < 0 ? 'deficit' : 'surplus';
@@ -626,7 +642,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
       });
     });
     // an entry with no row: either the game no longer has that deficit / surplus at that exchange (by the numbers of
-    // the game, whatever the category, the luxury tick and the threshold), or only the filters hide it
+    // the game, whatever the category, the technology, the luxury tick and the threshold), or only the filters hide it
     const mine = EXT.entries.filter(e => e.member === m.name && (!state.cx || e.cx === state.cx) && !R.some(r => r.e === e));
     const live = e => { const v = ct[e.cx][e.ticker]; const n = v ? v[1] - v[0] - v[2] : 0; return e.side === 'deficit' ? n <= -0.005 : n >= 0.005; };
     const orphans = mine.filter(e => !live(e) && tqOk(e.ticker)), hidden = mine.length - orphans.length;
@@ -648,7 +664,7 @@ svg .tk { fill: var(--fg); font-weight: 500 }
       (orphans.length ? '<div style="display:grid;gap:6px"><h2>No longer in the game</h2><p class="sub">The member no longer has this deficit or surplus at that exchange, so the entry changes nothing. Remove it when it is not needed.</p><div class="scroll"><table><tbody>' +
         orphans.map((e, k) => '<tr><td class="t">' + esc(e.ticker) + '</td><td class="cat">' + e.cx + ' · ' + e.side + '</td><td class="num ext">' + fmt(e.qty) + '</td><td class="cat">' + esc(e.source) + '</td><td class="cat">' + esc(e.by) + ', ' + day(e.at) + '</td><td class="cat"><button type="button" class="btn ghost mini" data-orphan="' + k + '">Remove</button></td></tr>').join('') +
         '</tbody></table></div></div>' : '') +
-      (hidden ? '<div class="tag">' + hidden + ' more entries of ' + esc(m.name) + ' are hidden by the ticker search, the category, the luxury tick or the threshold</div>' : ''));
+      (hidden ? '<div class="tag">' + hidden + ' more entries of ' + esc(m.name) + ' are hidden by the ticker search, the category, the technology, the luxury tick or the threshold</div>' : ''));
     view.querySelectorAll('input[data-k]').forEach(inp => inp.addEventListener('input', () => {
       const r = R[+inp.dataset.k];
       XDRAFT[dkey(r)] = { q: $('#xq' + inp.dataset.k).value, s: $('#xs' + inp.dataset.k).value };

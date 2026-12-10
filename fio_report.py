@@ -63,16 +63,50 @@ def incomplete_orders(lines):
                if not any((x.get("MaterialAmount") or 0) > 0 for x in (o.get("Outputs") or [])))
 
 
-def production_burn(lines, sites):
-    """{site_id: {ticker: {in, out}}} from FIO production lines."""
+def queued_orders(lines):
+    """[(line, orders)] - the orders the burn counts: per line the queued ones (not started), only the recurring ones
+    when the member has any recurring order; lines with none are left out."""
     any_recurring = any(o.get("Recurring") for l in lines for o in (l.get("Orders") or []))
-    res = {}
+    res = []
     for line in lines:
         orders = [o for o in (line.get("Orders") or []) if not o.get("StartedEpochMs")]
         if any_recurring:
             orders = [o for o in orders if o.get("Recurring")]
-        if not orders:
-            continue
+        if orders:
+            res.append((line, orders))
+    return res
+
+
+def production_buildings(lines):
+    """{ticker: {building ticker}} - the buildings whose counted orders (queued_orders) take the material in or give it
+    out; the building is the start of the recipe name ("SL:=>6xIDC" - SL). For the Technology filter of the page."""
+    res = {}
+    for _, orders in queued_orders(lines):
+        for o in orders:
+            bt = (o.get("StandardRecipeName") or "").split(":")[0].strip()
+            if not bt:
+                continue
+            for x in (o.get("Inputs") or []) + (o.get("Outputs") or []):
+                if x.get("MaterialTicker"):
+                    res.setdefault(x["MaterialTicker"], set()).add(bt)
+    return res
+
+
+def material_tech(bld_by_ticker, buildings):
+    """{ticker: [expertise]} sorted - the expertise of those buildings (FIO allbuildings, e.g. METALLURGY); a building
+    without one (CM, the habitats, the storages) adds nothing, a material only the workforce uses has none."""
+    res = {}
+    for t, bts in bld_by_ticker.items():
+        ex = sorted({(buildings.get(b) or {}).get("Expertise") for b in bts} - {None, ""})
+        if ex:
+            res[t] = ex
+    return res
+
+
+def production_burn(lines, sites):
+    """{site_id: {ticker: {in, out}}} from FIO production lines."""
+    res = {}
+    for line, orders in queued_orders(lines):
         total_days = sum((o.get("DurationMs") or float("inf")) for o in orders) / DAY_MS
         cap = line.get("Capacity") or 0
         b = res.setdefault(line["SiteId"], {})
@@ -214,6 +248,7 @@ def main():
                         luxury.add(n["MaterialTicker"])
 
     data, regions = {}, {}
+    bld = {}   # {ticker: {building ticker}} of the whole group - the Technology filter
     for name, r in raw.items():
         sites = r.get("sites") or []
         # FIO keeps the production lines and the workforce of bases the member no longer has (records
@@ -238,6 +273,8 @@ def main():
         site_name = {k: display_name(v) for k, v in site_name.items()}
         regions[name] = {site_name[k]: region_of(site_pid.get(k)) for k in site_name}
         prod = production_burn(r.get("production") or [], sites) if r.get("production") is not None else {}
+        for t, bts in production_buildings(r.get("production") or []).items():
+            bld.setdefault(t, set()).update(bts)
         if r.get("workforce") is not None:
             wf, wf_src = workforce_real(r["workforce"]), "fio"
         elif sites and needs:
@@ -292,6 +329,8 @@ def main():
                             "bases": d["bases"], "old_bases_dropped": [], "updated": None,
                             "unmatched": d["unmatched"]})
             data[name.upper()] = {"total": total, "sites": d["sites"]}
+            for t, bts in (d.get("bld") or {}).items():
+                bld.setdefault(t, set()).update(bts)
         print(f"corp sheet: {len(from_sheet)} members")
 
     def r(x):
@@ -303,11 +342,13 @@ def main():
                 if abs(v["in"]) + abs(v["out"]) + abs(v["wf"]) > 0}
 
     used = sorted({t for d in data.values() for t in d["total"]})
+    tech = material_tech(bld, buildings)
     out = {
         "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "group": group,
         "members": members,
-        "materials": {t: [materials.get(t, {}).get("cat") or "", 1 if t in luxury else 0] for t in used},
+        # [category, luxury, [expertise of the buildings in the group that take it in or give it out]]
+        "materials": {t: [materials.get(t, {}).get("cat") or "", 1 if t in luxury else 0, tech.get(t, [])] for t in used},
         "total": {n: pack(d["total"]) for n, d in data.items()},
         "sites": {n: {s: pack(b) for s, b in d["sites"].items()} for n, d in data.items()},
         # the exchange of every base: "HUB" or "MOR" (see exchange_region); a base missing here is MOR
@@ -320,7 +361,8 @@ def main():
     # a base counted MOR only because its planet is not known (an id that cannot be read, a name with no id) -
     # not 0 means the split has broken (the sheet's last column, FIO's PlanetIdentifier)
     lost = region_of.unread + sum(s not in regions.get(n, {}) for n, d in data.items() for s in d["sites"])
-    print(f"report: {len(members)} members, {len(used)} materials, {hub} bases at HUB, {lost} bases without a planet id")
+    print(f"report: {len(members)} members, {len(used)} materials, {hub} bases at HUB, {lost} bases without a planet id, "
+          f"{sum(1 for t in used if tech.get(t))} materials with a technology")
 
 
 if __name__ == "__main__":

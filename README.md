@@ -19,6 +19,16 @@ Tests (not run by the build - run them by hand after a change of the split): `py
 `SNF_SYSTEMS` = a FIO `/systemstars` dump adds the check of the split accepted on 28.11.2026, a snapshot of the
 corp sheet in `_local/<member>/` the check of its planet ids.
 
+## Technology
+
+The Technology list in the bar (every tab) keeps only the materials that a building of that technology takes in or
+gives out in the group's bases - the expertise FIO gives the building (`/building/allbuildings`, e.g. METALLURGY).
+The buildings come from the orders the burn counts (`fio_report.queued_orders`; the building is the start of the
+recipe name, "SME:..."), for a member from the corp sheet from the recipes its keys match. One list for the whole
+group, both exchanges. A material only the workforce uses, or one whose buildings have no expertise, has none.
+It is the third field of `materials` in the data; data built before it hide the list.
+Tests: `tests/test_technology.py`.
+
 ## External changes
 
 The External tab: a member marks what the game does not show - a deficit covered by a supplier outside the group,
